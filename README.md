@@ -229,4 +229,4 @@ License
 
 MIT License
 
-Copyright (c) 2026 Adel Aitah
+Copyright (c) 2026 
