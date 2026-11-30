@@ -61,7 +61,4 @@ Reveal information step by step instead of all at once.
   card templates are refreshed. Your own template edits, settings and notes are left untouched
   (*Restore templates* still performs a full reset, as before).
 
-## License
 
-MIT License
-Copyright (c) 2026 Adel Aitah
