@@ -1,6 +1,8 @@
 # Create and registers the "Sequential Cloze v1" Note Type with unified .ctrl + .ibtn layout
 
 import os
+import re
+import hashlib
 try:
     from aqt import mw
 except ImportError:
@@ -139,20 +141,52 @@ def _read_js() -> str:
             return f.read()
     return "// Sequential Cloze JS"
 
+def _style_block(css: str) -> str:
+    return f"<style id=\"sq-cloze-css\">\n{css}\n</style>"
+
+def _script_block(js: str) -> str:
+    return f"<script id=\"sq-cloze-js\">\n{js}\n</script>"
+
 def get_front_template() -> str:
     css = _read_css()
     js = _read_js()
-    return f"{FRONT_HTML}\n\n<style id=\"sq-cloze-css\">\n{css}\n</style>\n\n<script id=\"sq-cloze-js\">\n{js}\n</script>"
+    return f"{FRONT_HTML}\n\n{_style_block(css)}\n\n{_script_block(js)}"
 
 def get_back_template() -> str:
     css = _read_css()
     js = _read_js()
-    return f"{BACK_HTML}\n\n<style id=\"sq-cloze-css\">\n{css}\n</style>\n\n<script id=\"sq-cloze-js\">\n{js}\n</script>"
+    return f"{BACK_HTML}\n\n{_style_block(css)}\n\n{_script_block(js)}"
+
+# --- Non-destructive template upgrades -------------------------------------------------------
+# The add-on owns exactly two blocks inside each template: <style id="sq-cloze-css"> and
+# <script id="sq-cloze-js">. On an automatic upgrade only those blocks are refreshed; every other
+# part of a template (HTML structure, fields, extra markup the user added) is left untouched.
+_STYLE_BLOCK_RE = re.compile(r'<style id="sq-cloze-css">.*?</style>', re.DOTALL)
+_SCRIPT_BLOCK_RE = re.compile(r'<script id="sq-cloze-js">.*?</script>', re.DOTALL)
+
+# SHA-256 of stylesheets this add-on has shipped. The note type's own "Styling" field is only
+# replaced when it still matches one of these (i.e. the user has not edited it).
+_SHIPPED_CSS_SHA256 = {
+    "0d343e269e67eb27f4005013e73c497bb6f47d64cc1835114c43955c6481f08c",  # 1.0.4
+}
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
+
+def _refresh_managed_blocks(html: str, style_block: str, script_block: str) -> str:
+    """Return `html` with only the add-on-managed <style>/<script> blocks replaced.
+
+    Templates that contain neither block are returned unchanged. Callables are used as the
+    replacement so backslashes in the CSS/JS are never interpreted as regex escapes."""
+    html = html or ""
+    html = _STYLE_BLOCK_RE.sub(lambda _m: style_block, html, count=1)
+    html = _SCRIPT_BLOCK_RE.sub(lambda _m: script_block, html, count=1)
+    return html
 
 FRONT_TEMPLATE = get_front_template()
 BACK_TEMPLATE = get_back_template()
 
-NOTE_TYPE_VERSION = "1.0.12"
+NOTE_TYPE_VERSION = "1.0.13"
 
 def setup_note_type(force_update_templates: bool = False) -> None:
     if not mw:
@@ -178,15 +212,36 @@ def setup_note_type(force_update_templates: bool = False) -> None:
         should_update_templates = force_update_templates or (stored_version != NOTE_TYPE_VERSION)
 
         if should_update_templates:
-            if existing.get('tmpls'):
-                for tmpl in existing['tmpls']:
-                    if tmpl.get('qfmt') != fresh_front or tmpl.get('afmt') != fresh_back:
-                        tmpl['qfmt'] = fresh_front
-                        tmpl['afmt'] = fresh_back
-                        modified = True
-            if existing.get('css') != css:
-                existing['css'] = css
-                modified = True
+            if force_update_templates:
+                # Explicit "Restore templates" request: full reset to the shipped templates.
+                if existing.get('tmpls'):
+                    for tmpl in existing['tmpls']:
+                        if tmpl.get('qfmt') != fresh_front or tmpl.get('afmt') != fresh_back:
+                            tmpl['qfmt'] = fresh_front
+                            tmpl['afmt'] = fresh_back
+                            modified = True
+                if existing.get('css') != css:
+                    existing['css'] = css
+                    modified = True
+            else:
+                # Automatic upgrade: never overwrite user customizations.
+                #  - templates: refresh only the add-on-managed <style>/<script> blocks
+                #  - styling field: replace only if it is still an unmodified shipped stylesheet
+                #    (the refreshed <style> block inside the templates is later in the cascade
+                #    and carries the same rules, so a customized field keeps working as before)
+                style_block = _style_block(css)
+                script_block = _script_block(_read_js())
+                for tmpl in existing.get('tmpls') or []:
+                    for key in ('qfmt', 'afmt'):
+                        current = tmpl.get(key) or ''
+                        refreshed = _refresh_managed_blocks(current, style_block, script_block)
+                        if refreshed != current:
+                            tmpl[key] = refreshed
+                            modified = True
+                current_css = existing.get('css') or ''
+                if current_css != css and (not current_css.strip() or _sha256(current_css) in _SHIPPED_CSS_SHA256):
+                    existing['css'] = css
+                    modified = True
             existing['sq_version'] = NOTE_TYPE_VERSION
             modified = True
         elif stored_version is None:

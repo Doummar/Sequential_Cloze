@@ -222,6 +222,83 @@ function eventMatchesShortcut(parsed, e) {
     return k === kp || c === ("key" + kp) || c === kp;
 }
 
+// ---------------------------------------------------------------------------
+// Front -> Back layout stability (Card Vertical Position = "center")
+//
+// The Back template is the Front markup plus extra blocks (#answer-splitter,
+// .minimal-back, .minimal-explanation). When all of these are direct children of a
+// vertically centred flex column, the whole group is centred, so every pixel the
+// Back adds pushes the front text up by half of it.
+//
+// Fix: everything that follows the front block is grouped into a single
+// ".sq-after" wrapper. CSS gives the wrapper and a ::before spacer equal flex
+// shares (flex: 1 1 0), so the front block (.minimal-front + .img-area) sits at
+// the exact vertical centre on BOTH sides, and the answer flows beneath it
+// without taking part in centring.
+//
+// Idempotent and synchronous (runs before first paint). For "top"/"bottom" the
+// wrapper is removed again, so those modes keep the original DOM untouched.
+// If this function never runs, the original centred layout still works.
+// ---------------------------------------------------------------------------
+window.sqStabilizeLayout = function(container) {
+    try {
+        container = container || document.querySelector(".anki-card-container");
+        if (!container) return;
+
+        var vpos = container.getAttribute("data-vpos") ||
+                   (container.classList.contains("vpos-center") ? "center" :
+                    container.classList.contains("vpos-bottom") ? "bottom" :
+                    container.classList.contains("vpos-top") ? "top" : "");
+
+        var existing = null;
+        for (var i = 0; i < container.children.length; i++) {
+            if (container.children[i].classList.contains("sq-after")) {
+                existing = container.children[i];
+                break;
+            }
+        }
+
+        if (vpos !== "center") {
+            // Restore the original flat structure for top / bottom.
+            if (existing) {
+                while (existing.firstChild) {
+                    container.insertBefore(existing.firstChild, existing);
+                }
+                container.removeChild(existing);
+            }
+            container.classList.remove("sq-anchored");
+            return;
+        }
+
+        if (!existing) {
+            var wrap = document.createElement("div");
+            wrap.className = "sq-after";
+            var first = null;
+            for (var j = 0; j < container.children.length; j++) {
+                var ch = container.children[j];
+                if (ch.matches("#answer-splitter, .minimal-back, .minimal-explanation, #extra-area")) {
+                    first = ch;
+                    break;
+                }
+            }
+            if (first) {
+                // Move the first "after" block and every following sibling into the wrapper.
+                container.insertBefore(wrap, first);
+                var node = first;
+                while (node) {
+                    var nxt = node.nextSibling;
+                    wrap.appendChild(node);
+                    node = nxt;
+                }
+            } else {
+                // Keep the layout symmetrical even if a custom template has no "after" blocks.
+                container.appendChild(wrap);
+            }
+        }
+        container.classList.add("sq-anchored");
+    } catch (e) {}
+};
+
 window.setupClozeInteractions = function() {
     window.teardownClozeInteractions();
 
@@ -408,6 +485,9 @@ window.setupClozeInteractions = function() {
         cardContainer.style.paddingBottom = "";
         cardContainer.style.paddingLeft = "";
         cardContainer.style.paddingRight = "";
+
+        // 3. Keep the front block anchored when the Back appends content (see sqStabilizeLayout)
+        window.sqStabilizeLayout(cardContainer);
     };
     applyCentering();
     setTimeout(applyCentering, 0);

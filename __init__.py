@@ -26,7 +26,7 @@ from . import renderer
 
 ADDON_NAME    = "Sequential Cloze"
 ADDON_AUTHOR  = "Adel Aitah"
-ADDON_VERSION = "1.0.4"
+ADDON_VERSION = "1.0.5"
 ADDON_URL     = "https://github.com/Doummar/Sequential_Cloze_Revealer"
 
 def init_addon() -> None:

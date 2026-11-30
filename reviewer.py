@@ -1715,7 +1715,7 @@ def show_help_dialog(parent=None) -> None:
         help_lbl.setWordWrap(True)
         root_layout.addWidget(help_lbl)
 
-        # Help Action Buttons: Report an Issue (left), v1.0.4 (center), and Close (right)
+        # Help Action Buttons: Report an Issue (left), v1.0.5 (center), and Close (right)
         btn_layout = QHBoxLayout()
         btn_layout.setSpacing(10)
 
@@ -1726,7 +1726,7 @@ def show_help_dialog(parent=None) -> None:
 
         btn_layout.addStretch()
 
-        version_lbl = QLabel("v1.0.4")
+        version_lbl = QLabel("v1.0.5")
         version_lbl.setStyleSheet(f"color: {'#8b919e' if is_night else '#6b7280'}; font-size: 12px;")
         btn_layout.addWidget(version_lbl)
 

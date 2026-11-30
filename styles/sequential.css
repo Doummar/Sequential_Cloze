@@ -948,3 +948,101 @@ body.night_mode .anki-card-container.mode-context .cloze-context-masked,
   opacity: 0.6;
 }
 
+
+/* ==========================================================================
+   Front -> Back Layout Stability
+   Goal: the front text must not move when the card is flipped.
+
+   1) Vertical (Card Vertical Position = Center)
+      The Back = Front markup + #answer-splitter / .minimal-back / .minimal-explanation.
+      As flat children of a centred flex column they were centred together with the
+      front, pushing it up by half of their height. cloze.js (sqStabilizeLayout)
+      groups everything after the front block into .sq-after. A ::before spacer and
+      .sq-after receive EQUAL flex shares (both basis 0, min-height 0), so the front
+      block sits at the exact vertical centre on both sides, independent of how tall
+      the answer is. The answer flows below it; if it is taller than the space below,
+      the card scrolls instead of the front moving.
+      Without JS (or without the .sq-anchored class) the original layout still applies.
+   2) Horizontal
+      A tall Back makes a vertical scrollbar appear, which narrows the viewport and
+      shifts centred content sideways. Reserving the gutter keeps the width constant.
+   ========================================================================== */
+
+/* 2) Reserve the scrollbar gutter on both sides */
+@supports (scrollbar-gutter: stable) {
+  html {
+    scrollbar-gutter: stable;
+  }
+}
+
+/* Centre-aligned cards: reserve both edges so the content stays centred in the window */
+@supports (scrollbar-gutter: stable both-edges) and selector(:has(*)) {
+  html:has(.anki-card-container.halign-center) {
+    scrollbar-gutter: stable both-edges;
+  }
+}
+
+/* 1) Wrapper that holds everything the Back appends below the front block.
+      Re-creates the original flex-column item alignment for its children. */
+.anki-card-container > .sq-after {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+/* In the original flat layout the container was auto-height, so its items never shrank.
+   The wrapper's own box can be smaller than its content (flex-basis: 0 below), so make
+   sure its children keep their natural size (e.g. the 1px divider must not collapse). */
+.anki-card-container > .sq-after > * {
+  flex-shrink: 0;
+}
+
+.anki-card-container.halign-left > .sq-after,
+.anki-card-container.left-mode > .sq-after {
+  align-items: flex-start;
+}
+
+.anki-card-container.halign-right > .sq-after {
+  align-items: flex-end;
+}
+
+.anki-card-container.halign-center > .sq-after,
+.anki-card-container.center-mode > .sq-after {
+  align-items: center;
+}
+
+/* Anchored centre layout: [equal spacer] [front block] [equal .sq-after] */
+.anki-card-container.sq-anchored.vpos-center {
+  justify-content: flex-start !important;
+}
+
+.anki-card-container.sq-anchored.vpos-center::before {
+  content: "";
+  display: block;
+  flex: 1 1 0;
+  min-height: 0;
+  pointer-events: none;
+}
+
+.anki-card-container.sq-anchored.vpos-center > .sq-after {
+  flex: 1 1 0;
+  min-height: 0;
+  /* Taller content overflows downwards (the page scrolls); it never resizes the spacers. */
+}
+
+/* Overflowing content is not covered by the container's bottom padding, so keep an
+   equivalent trailing space (the container's 24px bottom padding; it sits after the last
+   block's own margin, exactly like in the original layout). It needs a real width: boxes
+   with zero area are ignored when the browser works out how far the page can scroll, and
+   an empty flex item shrink-wraps to 0. */
+.anki-card-container.sq-anchored.vpos-center > .sq-after::after {
+  content: "";
+  display: block;
+  flex: none;
+  width: 100%;
+  height: 24px;
+}
