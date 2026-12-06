@@ -27,11 +27,6 @@ FRONT_HTML = """<div class="anki-card-container">
       {{#Front Audio}}
       {{Front Audio}}
       {{/Front Audio}}
-      {{^Front Audio}}
-        {{#Front Sound}}
-        {{Front Sound}}
-        {{/Front Sound}}
-      {{/Front Audio}}
     </div>
 
     {{#Image}}
@@ -71,11 +66,6 @@ BACK_HTML = """<div class="anki-card-container">
     <div class="audio-ctrl">
       {{#Back Audio}}
       {{Back Audio}}
-      {{/Back Audio}}
-      {{^Back Audio}}
-        {{#Back Sound}}
-        {{Back Sound}}
-        {{/Back Sound}}
       {{/Back Audio}}
     </div>
 
@@ -183,6 +173,80 @@ def _refresh_managed_blocks(html: str, style_block: str, script_block: str) -> s
     html = _SCRIPT_BLOCK_RE.sub(lambda _m: script_block, html, count=1)
     return html
 
+# --- Obsolete "Front Sound" / "Back Sound" fallback (repair added in 1.0.6) ---------------------
+# Up to 1.0.5 the default templates carried an extra fallback inside the audio bar, e.g.
+#     {{^Front Audio}}{{#Front Sound}}{{Front Sound}}{{/Front Sound}}{{/Front Audio}}
+# (and the Back equivalent). "Front Sound" / "Back Sound" are not in FIELDS, and Anki refuses to save a
+# note type whose template refers to a field it does not have, so such a block is only a problem when
+# the note type has no field of that name. The repair removes a block ONLY in that case. Consequences:
+#   * a block that is fed by a real "Front Sound" / "Back Sound" field is never touched, so legacy audio
+#     stored in such a field keeps playing and no field or field content is ever removed;
+#   * nothing that holds data can be affected (a field that does not exist holds none);
+#   * it is independent of sq_version / NOTE_TYPE_VERSION and stateless: once a block is gone there is
+#     nothing left to match, so running it again changes nothing.
+# Only the exact block (the five tags, whitespace-tolerant, nothing else inside) is removed; all
+# surrounding HTML and every other template edit is left exactly as it was.
+_OBSOLETE_SOUND_FALLBACKS = (
+    ("Front Audio", "Front Sound"),
+    ("Back Audio", "Back Sound"),
+)
+
+def _field_key(name) -> str:
+    return (name or "").strip().casefold()
+
+def _obsolete_sound_block_re(audio_field: str, sound_field: str):
+    a = re.escape(audio_field)
+    s = re.escape(sound_field)
+    return re.compile(
+        r"[ \t]*\{\{\^" + a + r"\}\}\s*"
+        r"\{\{#" + s + r"\}\}\s*"
+        r"\{\{" + s + r"\}\}\s*"
+        r"\{\{/" + s + r"\}\}\s*"
+        r"\{\{/" + a + r"\}\}"
+        r"[ \t]*(?:\r?\n)?"
+    )
+
+_OBSOLETE_SOUND_BLOCKS = tuple(
+    (_obsolete_sound_block_re(_audio, _sound), _sound) for _audio, _sound in _OBSOLETE_SOUND_FALLBACKS
+)
+
+def _strip_obsolete_sound_fallbacks(html: str, declared_fields) -> str:
+    """Return `html` without the obsolete fallback blocks whose sound field is NOT declared.
+
+    `declared_fields` is a set of _field_key() names. A block whose field exists is left untouched."""
+    html = html or ""
+    for block_re, sound_field in _OBSOLETE_SOUND_BLOCKS:
+        if _field_key(sound_field) not in declared_fields:
+            html = block_re.sub("", html)
+    return html
+
+def _remove_obsolete_sound_fallbacks(models, notetype) -> bool:
+    """Repair the templates of `notetype` as described above. Returns True if something was changed
+    and saved. Never raises: on any problem the note type is left exactly as it was."""
+    try:
+        declared = {_field_key(f.get("name")) for f in (notetype.get("flds") or [])}
+        changes = []
+        for tmpl in notetype.get("tmpls") or []:
+            for key in ("qfmt", "afmt"):
+                current = tmpl.get(key) or ""
+                updated = _strip_obsolete_sound_fallbacks(current, declared)
+                if updated != current:
+                    changes.append((tmpl, key, current, updated))
+        if not changes:
+            return False
+        for tmpl, key, _old, new in changes:
+            tmpl[key] = new
+        try:
+            models.save(notetype)
+        except Exception:
+            for tmpl, key, old, _new in changes:
+                tmpl[key] = old
+            raise
+        return True
+    except Exception as err:
+        print("Sequential Cloze: could not remove the obsolete Sound fallback from the templates:", err)
+        return False
+
 FRONT_TEMPLATE = get_front_template()
 BACK_TEMPLATE = get_back_template()
 
@@ -198,6 +262,10 @@ def setup_note_type(force_update_templates: bool = False) -> None:
     fresh_back = get_back_template()
 
     if existing:
+        # 1.0.6: repair obsolete "Front Sound" / "Back Sound" fallback blocks (no matching field).
+        # Independent of sq_version and idempotent - see _remove_obsolete_sound_fallbacks().
+        _remove_obsolete_sound_fallbacks(models, existing)
+
         existing_field_names = set(models.field_names(existing))
         modified = False
 
